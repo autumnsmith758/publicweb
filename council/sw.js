@@ -4,7 +4,7 @@
    via clients.claim() does not reload the document. So navigations go to the
    network first here, and the page reloads itself when a new worker takes over
    (see the registration block in index.html). */
-const CACHE = 'mc-v6';
+const CACHE = 'mc-v7';
 const FILES = ['./', './index.html', './manifest.json', './icon.svg', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {
@@ -15,8 +15,9 @@ self.addEventListener('install', e => {
 
 self.addEventListener('activate', e => {
   e.waitUntil((async () => {
+    // The cache store is shared by every app on this origin: only drop our own.
     const keys = await caches.keys();
-    await Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)));
+    await Promise.all(keys.filter(k => k.startsWith('mc-') && k !== CACHE).map(k => caches.delete(k)));
     await self.clients.claim();
   })());
 });

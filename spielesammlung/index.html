@@ -124,6 +124,8 @@ tfoot td{font-weight:700;border:0;font-size:18px}
 /* Hearts */
 .pl{position:absolute;z-index:200;background:#0005;border-radius:12px;padding:6px 13px;line-height:1.2;text-align:center;font-weight:700;transform:translate(-50%,-50%);white-space:nowrap;transition:background .2s;pointer-events:none}
 .pl small{display:block;font-weight:500;font-size:13px;opacity:.9}
+@media(max-width:340px){#pass{top:38%!important}.pl{background:#000a}}
+@media(max-width:420px){.pl{padding:5px 7px;font-size:15px}.pl small{font-size:12px}}
 .pl.on{background:var(--acc);color:#2a1c05}
 #pass{position:absolute;left:50%;top:46%;transform:translate(-50%,-50%);z-index:300;text-align:center;width:min(360px,90%)}
 #pass p{margin:0 0 12px;font:400 23px/1.25 "Young Serif",serif}
@@ -562,8 +564,12 @@ G.hearts=(()=>{
    this.resize();if(anim){deck.still(stack);render()}if(S.phase=='end'&&!S.done)wait(showEnd,200);else go()},
   unmount(){clearTimeout(T);deck?.kill();drag=null},
   resize(){const W=stage.clientWidth,H=stage.clientHeight,ch=Math.min(H/3.5,W/4.4*1.4,205),cw=ch/1.4;L={W,H,cw,ch};table.style.setProperty('--cw',cw+'px');table.style.setProperty('--ch',ch+'px');
-   const pos=[[W/2,H-ch*1.17-40],[Math.max(66,cw*.8),H*.4+Math.min(cw*.23,H*.46/13)*6+cw*.5+38],[W/2,ch*.5+32],[W-Math.max(66,cw*.8),H*.4+Math.min(cw*.23,H*.46/13)*6+cw*.5+38]];
-   pos[0][0]=W/2-cw*1.15;if(W>=600){pos[0][1]=H-ch*1.17-34;pos[2]=[W/2+(cw+12*Math.min(cw*.3,W*.5/13))/2+60,32];pos[1]=[cw*.58+66,H*.4];pos[3]=[W-cw*.58-66,H*.4]}
+   // Schmal: eigenes Schild mittig über der Hand, die seitlichen höchstens auf gleicher Höhe, Emil über der Stichkarte
+   const du=H-ch*1.17-27,sx=Math.max(W<400?53:66,cw*.8),sy=Math.min(du,H*.4+Math.min(cw*.23,H*.46/13)*6+cw*.5+38);
+   let pos=[[W/2,du],[sx,sy],[W/2,Math.min(ch*.5+32,H*.4-ch*.84-34)],[W-sx,sy]];
+   if(W/2>cw*2.1+126)pos=[[W/2-cw*1.15,H-ch*1.17-34],[cw*.58+66,H*.4],[W/2+(cw+12*Math.min(cw*.3,W*.5/13))/2+60,32],[W-cw*.58-66,H*.4]];
+   // Querformat am Handy: eigenes Schild links neben die Hand
+   if(H<420&&W/2>cw*4.46+130)pos[0]=[W/2-cw*4.46-66,H-ch/2-14];
    table.querySelectorAll('.pl').forEach((e,p)=>{e.style.left=pos[p][0]+'px';e.style.top=pos[p][1]+'px'});deck.still(()=>render(true))},
   hint(){if(S.done)return;if(S.phase=='pass'){S.sel=passPick(S.hands[0]);render();return toast('Diese drei Karten würde ich abgeben.')}if(S.phase!='play'||S.turn||S.trick.length>3)return;clearHint();deck.c[ai(0)].e.classList.add('hint');hintT=setTimeout(clearHint,2200)},
   info(){return[['Runde',S.round+1],['Herz',S.broken?'offen':'gesperrt'],['Zeit',fmt(S.time)]]},

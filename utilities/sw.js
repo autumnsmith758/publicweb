@@ -1,7 +1,7 @@
 /* Navigations are network-first so a deploy is picked up on the next open; the
    cache is the offline fallback, not the default answer. Bumping CACHE alone
    never refreshes a page that is already on screen -- see ../CLAUDE.md. */
-const CACHE = 'utilities-v3';
+const CACHE = 'utilities-v4';
 const ASSETS = ['./', './index.html', './manifest.json', './icon.svg', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {
@@ -10,8 +10,9 @@ self.addEventListener('install', e => {
 
 self.addEventListener('activate', e => {
   e.waitUntil((async () => {
+    // The cache store is shared by every app on this origin: only drop our own.
     const keys = await caches.keys();
-    await Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)));
+    await Promise.all(keys.filter(k => k.startsWith('utilities-') && k !== CACHE).map(k => caches.delete(k)));
     await self.clients.claim();
   })());
 });

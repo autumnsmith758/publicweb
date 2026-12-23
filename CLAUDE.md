@@ -77,8 +77,12 @@ consults its own in-flight flag before reloading; the rest use the generic rule
 above (reload at once if the page just loaded or is hidden, otherwise wait until
 it is next hidden), which is enough to protect a recording or an upload.
 
-Two traps found while doing this, both silent:
+Three traps, all silent:
 
+- **Cache Storage is shared by every app on this origin.** On `activate`, delete
+  only caches with the app's own prefix
+  (`k.startsWith('<prefix>-') && k !== CACHE`). A bare `k !== CACHE` wipes the
+  offline copies of all the other apps.
 - **`cache.addAll()` rejects atomically.** One missing file in the asset list
   fails the whole install, so the worker never activates and the app simply has
   no offline support — with no error anywhere. Check every path in the list
