@@ -16,7 +16,7 @@ New projects must always be added as the **first entry** in the `<ul>` in `index
 
 PWA `name` and `short_name` fields in `manifest.json` must always start with `@` (e.g. `"@My App"`). This makes them sort to the top of the Android share-with app list.
 
-All PWAs share one origin (`autumnigloo.github.io`), so each manifest must also
+All PWAs share one origin (`autumnsmith758.github.io`), so each manifest must also
 carry an explicit, absolute-path `id` (`"/publicweb/<dir>/"`) plus
 `"start_url": "./"` and `"scope": "./"`. Do not write `"id": "./"`: `id`
 resolves against the origin, not the manifest, so every app would get the same

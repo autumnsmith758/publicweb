@@ -180,24 +180,24 @@ const SAMPLE = {
   ],
 };
 
-// ── link encoding: compact JSON → UTF-8 → base64url ──────────────────────────
-function encode(p) {
-  const bytes = new TextEncoder().encode(JSON.stringify(p));
-  let bin = '';
-  for (const b of bytes) bin += String.fromCharCode(b);
-  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+// ── link encoding: 21 lines of text → deflate → base64url ───────────────────
+// Lines: title, then category + four words for each group, easiest first.
+async function pipe(bytes, stream) {
+  return new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer());
 }
-function decode(s) {
-  s = s.replace(/-/g, '+').replace(/_/g, '/');
-  while (s.length % 4) s += '=';
-  const bin = atob(s);
-  const p = JSON.parse(new TextDecoder().decode(Uint8Array.from(bin, c => c.charCodeAt(0))));
-  if (!p || !Array.isArray(p.g) || p.g.length !== 4 ||
-      p.g.some(g => !Array.isArray(g) || g.length !== 5 || g.some(x => typeof x !== 'string' || !x.trim())))
-    throw new Error('bad puzzle');
-  const words = p.g.flatMap(g => g.slice(1).map(norm));
-  if (new Set(words).size !== 16) throw new Error('duplicate words');
-  return { t: typeof p.t === 'string' ? p.t : '', g: p.g };
+async function encode(p) {
+  const text = [p.t, ...p.g.flat()].join('\n');
+  const bytes = await pipe(new TextEncoder().encode(text), new CompressionStream('deflate-raw'));
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+async function decode(s) {
+  const bin = atob(s.replace(/-/g, '+').replace(/_/g, '/'));
+  const bytes = await pipe(Uint8Array.from(bin, c => c.charCodeAt(0)), new DecompressionStream('deflate-raw'));
+  const [t, ...rest] = new TextDecoder().decode(bytes).split('\n');
+  if (rest.length !== 20 || rest.some(x => !x.trim())) throw new Error('bad puzzle');
+  const g = [0, 5, 10, 15].map(i => rest.slice(i, i + 5));
+  if (new Set(g.flatMap(x => x.slice(1).map(norm))).size !== 16) throw new Error('duplicate words');
+  return { t, g };
 }
 const norm = w => w.trim().toUpperCase();
 const linkFor = code => location.href.split('#')[0] + '#p=' + code;
@@ -442,14 +442,14 @@ function checkDups() {
 $('groups').addEventListener('input', () => { checkDups(); $('linkout').classList.remove('show'); });
 $('f-title').addEventListener('input', () => $('linkout').classList.remove('show'));
 
-$('make-btn').onclick = () => {
+$('make-btn').onclick = async () => {
   const p = readForm();
   const err = $('err');
   if (p.g.some(g => !g[0])) { err.textContent = 'Every group needs a category name.'; return; }
   if (p.g.some(g => g.slice(1).some(w => !w))) { err.textContent = 'Fill in all 16 words.'; return; }
   if (checkDups()) { err.textContent = 'Each word can only appear once.'; return; }
   err.textContent = '';
-  lastCode = encode(p);
+  lastCode = await encode(p);
   $('link').value = linkFor(lastCode);
   $('linkout').classList.add('show');
   navigator.clipboard?.writeText($('link').value).then(() => toast('Link copied — send it to anyone'), () => {});
@@ -463,9 +463,9 @@ $('playit-btn').onclick = () => { location.hash = 'p=' + lastCode; };
 $('back-btn').onclick = () => { history.length > 1 ? history.back() : (location.hash = ''); };
 
 // ── routing ──────────────────────────────────────────────────────────────────
-const SAMPLE_CODE = encode(SAMPLE);
+let SAMPLE_CODE;
 
-function route() {
+async function route() {
   const h = location.hash.slice(1);
   if (h === 'new') {
     $('play').hidden = true; $('create').hidden = false;
@@ -476,13 +476,19 @@ function route() {
   $('create').hidden = true; $('play').hidden = false;
   if (h.startsWith('p=')) {
     const c = h.slice(2);
-    try { loadPuzzle(decode(c), c); return; }
-    catch { toast('That puzzle link is broken', 2500); }
+    let p = null;
+    try { p = await decode(c); } catch {}
+    if (location.hash.slice(1) !== h) return;   // navigated away while decoding
+    if (p) { loadPuzzle(p, c); return; }
+    toast('That puzzle link is broken', 2500);
   }
   loadPuzzle(SAMPLE, SAMPLE_CODE);
 }
-addEventListener('hashchange', route);
-route();
+encode(SAMPLE).then(c => {
+  SAMPLE_CODE = c;
+  addEventListener('hashchange', route);
+  route();
+});
 
 // ── service worker ───────────────────────────────────────────────────────────
 if ('serviceWorker' in navigator) {
