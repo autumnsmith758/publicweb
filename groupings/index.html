@@ -39,11 +39,10 @@ button.ghost { background: transparent; }
 #board { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .solved {
   border-radius: 8px; padding: 0.7rem 0.5rem; text-align: center; color: #141418;
-  animation: pop 0.35s ease;
 }
+.solved.new { animation: pop 0.35s ease; }
 .solved b { display: block; text-transform: uppercase; font-size: 0.95rem; letter-spacing: 0.02em; }
 .solved span { font-size: 0.85rem; text-transform: uppercase; }
-.solved.revealed { opacity: 0.8; }
 .grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
 .tile {
   aspect-ratio: 1 / 0.78; min-width: 0; border: none; border-radius: 8px; background: var(--tile);
@@ -219,6 +218,7 @@ function toast(msg, ms = 1600) {
 // ── game state ───────────────────────────────────────────────────────────────
 // Words are ids 0–15; id >> 2 is its group (0 = easiest).
 let puzzle, code, key, words, S, selected = new Set();
+let shown = [];   // solved groups already on screen, so redraws don't replay their animation
 
 function shuffle(a) {
   for (let i = a.length - 1; i > 0; i--) { const j = Math.random() * (i + 1) | 0; [a[i], a[j]] = [a[j], a[i]]; }
@@ -233,6 +233,7 @@ function loadPuzzle(p, c) {
   S = store.get('grp:' + key, null);
   if (!S || !Array.isArray(S.order) || S.order.length + S.solved.length * 4 !== 16) S = fresh();
   selected = new Set();
+  shown = [];
   $('ptitle').textContent = p.t || 'Groupings';
   document.title = (p.t ? p.t + ' · ' : '') + 'Groupings';
   remember();
@@ -251,7 +252,8 @@ function tileClass(w) { return w.length > 10 ? 'xlong' : w.length > 7 ? 'long' :
 function render() {
   const board = $('board');
   board.replaceChildren();
-  for (const gi of S.solved) board.appendChild(solvedBar(gi, false));
+  for (const gi of S.solved) board.appendChild(solvedBar(gi, !shown.includes(gi)));
+  shown = [...S.solved];
   if (S.order.length) {
     const grid = document.createElement('div');
     grid.className = 'grid';
@@ -279,9 +281,9 @@ function render() {
   renderRecent();
 }
 
-function solvedBar(gi, revealed) {
+function solvedBar(gi, isNew) {
   const d = document.createElement('div');
-  d.className = 'solved' + (revealed ? ' revealed' : '');
+  d.className = 'solved' + (isNew ? ' new' : '');
   d.style.background = COLORS[gi];
   const b = document.createElement('b'); b.textContent = puzzle.g[gi][0];
   const s = document.createElement('span'); s.textContent = puzzle.g[gi].slice(1).map(norm).join(', ');
