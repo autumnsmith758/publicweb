@@ -1,0 +1,506 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Centaur</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg">
+<meta name="theme-color" content="#0b0d12">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  :root { --bg:#0b0d12; --panel:#141821; --line:#262d3b; --text:#e6e9f0; --dim:#8b94a7; --hot:#5ad1b8; --warn:#f0a35e; }
+  html, body { height: 100%; overflow: hidden; background: var(--bg); color: var(--text); font: 16px system-ui, sans-serif; }
+  body { display: flex; flex-direction: column; }
+  button, select, input { font: inherit; color: inherit; background: #1b202c; border: 1px solid var(--line); border-radius: 8px; padding: .45rem .8rem; }
+  button { cursor: pointer; } button:hover { border-color: var(--hot); }
+  button[aria-pressed=true] { background: #17443b; border-color: var(--hot); }
+  :focus-visible { outline: 2px solid var(--hot); outline-offset: 2px; }
+
+  #stage { position: relative; flex: 1; min-height: 0; margin: 10px 10px 0; }
+  .panel { position: absolute; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; transition: left .35s, top .35s, width .35s, height .35s, border-color .15s; }
+  .panel.hover { border-color: var(--hot); }
+  .panel.grab { border-color: var(--warn); }
+  .panel header { display: flex; align-items: center; gap: .5rem; padding: .5rem .9rem; border-bottom: 1px solid var(--line); cursor: pointer; }
+  .panel h2 { flex: 1; font-size: 1rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .panel header button { padding: 0 .5rem; border: 0; background: none; color: var(--dim); }
+  .panel iframe { flex: 1; width: 100%; border: 0; }
+
+  #bar { display: flex; align-items: center; gap: .6rem; padding: 10px; flex-wrap: wrap; }
+  #state { min-width: 6.5rem; color: var(--dim); } #state.on { color: var(--hot); } #state.busy { color: var(--warn); }
+  #heard { flex: 1 1 14rem; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #heard i { color: var(--dim); }
+  #typed { flex: 0 1 18rem; min-width: 8rem; }
+
+  #hand { position: fixed; z-index: 20; width: 34px; height: 34px; margin: -17px 0 0 -17px; border: 3px solid var(--hot); border-radius: 50%; pointer-events: none; display: none; transition: transform .1s; }
+  #hand.pinched { transform: scale(.55); background: var(--warn); border-color: var(--warn); }
+  #cam { position: relative; width: 96px; border-radius: 6px; border: 1px solid var(--line); overflow: hidden; display: none; pointer-events: none; }
+  #cam video, #cam canvas { display: block; width: 100%; transform: scaleX(-1); } #cam canvas { position: absolute; inset: 0; height: 100%; }
+  #toast { position: fixed; z-index: 30; left: 50%; top: 24px; transform: translateX(-50%); max-width: 80vw; padding: .6rem 1rem; background: #2a1f14; border: 1px solid var(--warn); border-radius: 10px; display: none; }
+
+  dialog { margin: auto; max-width: 34rem; width: 92vw; padding: 1.4rem; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 14px; }
+  dialog::backdrop { background: #000a; }
+  dialog h2 { font-size: 1.15rem; margin-bottom: .8rem; }
+  dialog label { display: block; margin: .9rem 0 .3rem; }
+  dialog input, dialog select { width: 100%; }
+  dialog p { color: var(--dim); font-size: .9rem; line-height: 1.45; margin-top: .5rem; }
+  dialog .row { display: flex; justify-content: flex-end; gap: .6rem; margin-top: 1.2rem; }
+</style>
+</head>
+<body>
+<main id="stage" aria-label="Board"></main>
+<div id="bar">
+  <button id="mic" aria-pressed="false">🎙️ Listen</button>
+  <button id="camBtn" aria-pressed="false">✋ Hands</button>
+  <div id="cam"><video muted playsinline></video><canvas></canvas></div>
+  <span id="state" role="status">Idle</span>
+  <span id="heard"></span>
+  <input id="typed" placeholder="Or type here" aria-label="Type a message">
+  <button id="full" title="Full screen" aria-label="Full screen">⛶</button>
+  <button id="reset" title="Clear the board and forget the conversation">New board</button>
+  <button id="cfg" title="Settings" aria-label="Settings">⚙️</button>
+</div>
+<div id="hand"></div>
+<div id="toast" role="alert"></div>
+
+<dialog id="settings">
+  <form method="dialog">
+    <h2>Settings</h2>
+    <label for="key">Claude API key</label>
+    <input id="key" type="password" autocomplete="off" placeholder="sk-ant-…">
+    <p>Stored only in this browser and sent only to api.anthropic.com. Use a key with a low spend limit. Without one, gestures still work on the sample board.</p>
+    <label for="model">Model</label>
+    <select id="model">
+      <option value="claude-opus-5-6">Opus 5.6 (most capable)</option>
+      <option value="claude-sonnet-5-6">Sonnet 5.6</option>
+      <option value="claude-haiku-5-5">Haiku 5.5 (cheapest)</option>
+    </select>
+    <label for="lang">Spoken language</label>
+    <select id="lang"><option value="en-US">English</option><option value="de-DE">Deutsch</option></select>
+    <label for="pause">Silence that ends a thought</label>
+    <select id="pause"><option value="800">0.8 s (snappy)</option><option value="1400">1.4 s</option><option value="2500">2.5 s (lets you think)</option></select>
+    <p>Speech recognition is the browser's own: Chrome sends microphone audio to Google while Listen is on. Camera frames stay on this device.</p>
+    <div class="row"><button value="cancel">Cancel</button><button value="save" id="save">Save</button></div>
+  </form>
+</dialog>
+
+<script type="module">
+import { startCamera } from './gestures.js';
+
+const $ = id => document.getElementById(id);
+const get = (k, d) => localStorage.getItem('centaur-' + k) ?? d;
+const cfg = {
+  key: get('key', ''),
+  model: get('model', 'claude-opus-5-6'),
+  lang: get('lang', navigator.language.startsWith('de') ? 'de-DE' : 'en-US'),
+  pause: +get('pause', 1400),
+};
+let toastTimer;
+function toast(msg) {
+  $('toast').textContent = msg; $('toast').style.display = 'block';
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').style.display = 'none', 6000);
+}
+
+/* ---------- Board ---------- */
+
+let panels = [];                 // {id, title, size, html}
+let focused = null;              // id of the enlarged panel
+const els = new Map();           // id -> element
+let rects = new Map();           // id -> [x, y, w, h] within the stage, where the panel is heading
+const WEIGHT = { s: 1, m: 2, l: 4 };
+
+// Panels are untrusted: opaque origin, and a CSP that allows no network at all.
+const frameDoc = html => `<!DOCTYPE html><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<style>:root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;padding:1em;background:#141821;color:#e6e9f0;font:clamp(15px,2.6vmin + 6px,26px)/1.45 system-ui,sans-serif}
+table{border-collapse:collapse;width:100%}th,td{padding:.35em .6em;border-bottom:1px solid #262d3b;text-align:left}th{color:#8b94a7;font-weight:600}td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
+svg{max-width:100%;height:auto}h1,h2,h3{line-height:1.2;margin:.2em 0 .5em}</style>
+<script>addEventListener('message',e=>{if(e.source===parent&&typeof e.data?.dy==='number')scrollBy(e.data.dx||0,e.data.dy)})<\/script>${html}`;
+
+/* Split the rectangle in two by weight along its longer side, recursively: always fills the screen. */
+function tile(list, x, y, w, h, out) {
+  if (list.length === 1) { out.set(list[0].id, [x, y, w, h]); return; }
+  const total = list.reduce((s, p) => s + WEIGHT[p.size], 0);
+  let i = 0, acc = 0;
+  do acc += WEIGHT[list[i++].size]; while (i < list.length - 1 && acc + WEIGHT[list[i].size] / 2 < total / 2);
+  const f = acc / total;
+  if (w >= h * 1.1) { tile(list.slice(0, i), x, y, w * f, h, out); tile(list.slice(i), x + w * f, y, w * (1 - f), h, out); }
+  else { tile(list.slice(0, i), x, y, w, h * f, out); tile(list.slice(i), x, y + h * f, w, h * (1 - f), out); }
+}
+
+function layout() {
+  const { width: W, height: H } = $('stage').getBoundingClientRect(), out = new Map();
+  if (!panels.some(p => p.id === focused)) focused = null;
+  const rest = panels.filter(p => p.id !== focused);
+  if (focused && rest.length) {
+    const wide = W >= H;
+    out.set(focused, wide ? [0, 0, W * .74, H] : [0, 0, W, H * .74]);
+    rest.forEach((p, i) => out.set(p.id, wide
+      ? [W * .74, H * i / rest.length, W * .26, H / rest.length]
+      : [W * i / rest.length, H * .74, W / rest.length, H * .26]));
+  } else if (panels.length) tile(panels, 0, 0, W, H, out);
+  rects = out;
+  for (const [id, [x, y, w, h]] of out)
+    Object.assign(els.get(id).style, { left: x + 4 + 'px', top: y + 4 + 'px', width: w - 8 + 'px', height: h - 8 + 'px' });
+}
+
+function putPanel(p) {
+  const old = panels.find(q => q.id === p.id);
+  let el = els.get(p.id);
+  if (!el) {
+    el = document.createElement('section'); el.className = 'panel';
+    el.innerHTML = '<header><h2></h2><button aria-label="Close panel">✕</button></header><iframe sandbox="allow-scripts"></iframe>';
+    el.querySelector('header').onclick = () => toggleFocus(p.id);
+    el.querySelector('button').onclick = e => { e.stopPropagation(); dropPanel(p.id); };
+    els.set(p.id, el); $('stage').append(el);
+  }
+  el.querySelector('h2').textContent = p.title;
+  el.querySelector('iframe').title = p.title;
+  if (old?.html !== p.html) el.querySelector('iframe').srcdoc = frameDoc(p.html);
+  if (old) Object.assign(old, p); else panels.push({ ...p });
+  layout();
+}
+function dropPanel(id) {
+  panels = panels.filter(p => p.id !== id);
+  els.get(id)?.remove(); els.delete(id); layout();
+}
+function restore(snapshot) {
+  panels.filter(p => !snapshot.some(q => q.id === p.id)).forEach(p => dropPanel(p.id));
+  snapshot.forEach(putPanel);
+}
+function toggleFocus(id) { focused = focused === id ? null : id; layout(); }
+function step(n) {
+  if (!panels.length) return;
+  const i = panels.findIndex(p => p.id === focused);
+  focused = panels[i < 0 ? (n > 0 ? 0 : panels.length - 1) : (i + n + panels.length) % panels.length].id;
+  layout();
+}
+function scrollPanel(id, dx, dy) { els.get(id)?.querySelector('iframe').contentWindow?.postMessage({ dx, dy }, '*'); }
+new ResizeObserver(layout).observe($('stage'));
+
+/* ---------- Hands ---------- */
+
+let hovered = null, pointedAt = null, grabbed = null, glide = 0;   // pointedAt: {id, t}, so speech can say "this one"
+const panelAt = (x, y) => {
+  const s = $('stage').getBoundingClientRect(), px = x * innerWidth - s.left, py = y * innerHeight - s.top;
+  for (const [id, [l, t, w, h]] of rects) if (px >= l && px < l + w && py >= t && py < t + h) return id;   // not the animated position
+  return null;
+};
+function mark(id, cls) { for (const [k, el] of els) el.classList.toggle(cls, k === id); }
+
+function onGesture(g) {
+  const hand = $('hand');
+  if (g.type === 'cursor') {
+    hand.style.display = 'block'; hand.style.left = g.x * 100 + 'vw'; hand.style.top = g.y * 100 + 'vh';
+    hand.classList.toggle('pinched', g.pinched);
+    hovered = panelAt(g.x, g.y); mark(hovered, 'hover');
+    if (hovered) pointedAt = { id: hovered, t: Date.now() };
+  } else if (g.type === 'lost') { hand.style.display = 'none'; hovered = null; mark(null, 'hover'); }
+  else if (g.type === 'tap') { const id = panelAt(g.x, g.y); if (id) toggleFocus(id); }
+  else if (g.type === 'drag') {
+    cancelAnimationFrame(glide);
+    if (!grabbed) { grabbed = panelAt(g.x, g.y); mark(grabbed, 'grab'); }
+    scrollPanel(grabbed, -g.dx * innerWidth, -g.dy * innerHeight * 1.5);
+  } else if (g.type === 'dragend') {
+    const id = grabbed; grabbed = null; mark(null, 'grab');
+    let v = -g.vy * innerHeight * 1.5, last = performance.now();
+    const go = now => {
+      const dt = (now - last) / 1000; last = now;
+      scrollPanel(id, 0, v * dt); v *= Math.exp(-3 * dt);
+      if (Math.abs(v) > 30) glide = requestAnimationFrame(go);
+    };
+    glide = requestAnimationFrame(go);
+  } else if (g.type === 'swipe') step(g.dir === 'left' ? 1 : -1);
+  else if (g.type === 'palm') stopEverything();
+}
+
+let stopCam = null;
+$('camBtn').onclick = async () => {
+  const b = $('camBtn'), box = $('cam'), video = box.querySelector('video'), canvas = box.querySelector('canvas');
+  if (stopCam) { stopCam(); stopCam = null; box.style.display = 'none'; b.setAttribute('aria-pressed', false); return; }
+  b.disabled = true; b.textContent = '✋ Loading…';
+  try {
+    stopCam = await startCamera(video, onGesture, lm => {
+      canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+      const c = canvas.getContext('2d'); c.fillStyle = '#5ad1b8';
+      lm?.forEach(p => { c.beginPath(); c.arc(p.x * canvas.width, p.y * canvas.height, canvas.width / 90, 0, 7); c.fill(); });
+    });
+    box.style.display = 'block'; b.setAttribute('aria-pressed', true);
+  } catch (e) { toast('Hand tracking could not start: ' + e.message); }
+  b.disabled = false; b.textContent = '✋ Hands';
+};
+
+/* ---------- Speaking ---------- */
+
+let speakingWords = new Set(), speakingUntil = 0, voices = 0;
+const words = s => s.toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
+function speak(text) {
+  if (!text || !('speechSynthesis' in window)) return;
+  words(text).forEach(w => speakingWords.add(w));
+  for (const part of text.match(/[^.!?]+[.!?]*\s*/g) || [text]) {     // Chrome cuts long utterances off
+    const u = new SpeechSynthesisUtterance(part);
+    u.lang = cfg.lang; voices++;
+    u.onend = u.onerror = () => {
+      voices = Math.max(0, voices - 1);
+      if (!voices) speakingUntil = Date.now() + 1500;
+      showState();
+    };
+    speechSynthesis.speak(u);
+  }
+  showState();
+}
+function hush() { voices = 0; speakingUntil = Date.now() + 700; window.speechSynthesis?.cancel(); showState(); }
+/* The microphone hears our own voice. Rather than muting it (no barge-in), drop what we just said. */
+function isEcho(text) {
+  if (!voices && Date.now() > speakingUntil) { speakingWords.clear(); return false; }
+  const w = words(text);
+  return w.length > 0 && w.filter(x => speakingWords.has(x)).length / w.length >= 0.6;
+}
+
+/* ---------- Listening: one press, then it stays on ---------- */
+
+const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec = null, listening = false, buffer = '', endTimer, retry = 250;
+const QUICK = [   // whole-utterance commands that shouldn't wait for a model
+  [/^(stop|stopp|halt|be quiet|sei still)$/, () => stopEverything()],
+  [/^(next|weiter|nächstes)$/, () => step(1)],
+  [/^(previous|zurück|vorheriges)$/, () => step(-1)],
+  [/^(overview|show everything|übersicht|alles zeigen)$/, () => { focused = null; layout(); }],
+  [/^(scroll down|nach unten)$/, () => scrollPanel(target(), 0, innerHeight * .6)],
+  [/^(scroll up|nach oben)$/, () => scrollPanel(target(), 0, -innerHeight * .6)],
+];
+const target = () => hovered ?? focused ?? panels[0]?.id;
+function quick(text) {
+  const hit = QUICK.find(([re]) => re.test(words(text).join(' ')));
+  if (hit) hit[1]();
+  return !!hit;
+}
+function flush() {
+  const t = buffer.trim(); buffer = '';
+  if (t) submit(t);
+}
+function startListening() {
+  rec = new Rec();
+  rec.continuous = rec.interimResults = true; rec.lang = cfg.lang;
+  rec.onresult = e => {
+    retry = 250;
+    let interim = '';
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      const text = e.results[i][0].transcript;
+      if (isEcho(text)) continue;
+      if (!e.results[i].isFinal) { interim += text; continue; }
+      if (!quick(text)) buffer += ' ' + text;
+    }
+    if (voices && words(interim + buffer).length >= 2) hush();      // barge-in
+    heard(buffer, interim);
+    clearTimeout(endTimer);
+    if (buffer.trim() && !interim) endTimer = setTimeout(flush, cfg.pause);
+  };
+  rec.onerror = e => {
+    if (e.error === 'not-allowed' || e.error === 'service-not-allowed' || e.error === 'audio-capture') {
+      setListening(false); toast('No microphone access (' + e.error + ').');
+    } else if (e.error === 'network') { retry = Math.min(retry * 2, 8000); }
+  };
+  // Browsers end a session after a silence or about a minute. Restarting is what makes it continuous.
+  const mine = rec;
+  rec.onend = () => { if (listening && rec === mine) setTimeout(() => listening && rec === mine && startListening(), retry); };
+  rec.start();
+}
+function setListening(on) {
+  listening = on; $('mic').setAttribute('aria-pressed', on);
+  if (on) startListening(); else { const r = rec; rec = null; r?.abort(); clearTimeout(endTimer); flush(); }
+  showState();
+}
+$('mic').onclick = () => Rec ? setListening(!listening) : toast('This browser has no speech recognition. Use Chrome or Edge, or type.');
+function heard(final, interim = '') {
+  $('heard').textContent = final.trim() + ' ';
+  if (interim) { const i = document.createElement('i'); i.textContent = interim; $('heard').append(i); }
+}
+
+/* ---------- Claude ---------- */
+
+const SYSTEM = `You drive a large screen for someone who works by talking and pointing. They never touch a keyboard. You reply with JSON: a short spoken line, plus changes to the board of panels.
+
+Speech
+- "say" is read aloud. One or two short, plain sentences in the language they spoke. Say the conclusion; let the screen carry the detail. Never read a panel out.
+- You hear everything said in the room, transcribed imperfectly. Infer what was meant. If they are thinking aloud, talking to someone else, or not finished, return an empty "say" and change nothing. Silence is a good answer.
+
+Board
+- Each message starts with the current board: panel ids, titles, which one is enlarged, and which one they were pointing at. "This", "that one" and "here" mean the pointed-at panel, else the enlarged one.
+- "panels" adds panels, or replaces those whose id already exists. Send only what changes. "remove" lists ids to take away. Panels tile to fill the screen by "size": s, m or l.
+- Keep at most six panels. Remove what no longer serves the current topic. Use several side by side when comparing helps.
+- "focus" is the id to enlarge, "" for the overview, or null to leave it as it is.
+
+Panel html
+- An HTML fragment for a dark background, read from across a room: large type, few words, strong hierarchy. Default styles cover text and tables (class "n" right-aligns numbers). Accent #5ad1b8, warning #f0a35e, muted #8b94a7.
+- Draw charts and diagrams as inline SVG with a viewBox. Inline scripts and styles work, for example for live calculations. There is no network: no external images, fonts, links or libraries.
+- Compute numbers carefully. You have no live data or web access, so label estimates and say when something may be out of date.`;
+
+const str = { type: 'string' };
+const SCHEMA = {
+  type: 'object', additionalProperties: false, required: ['say', 'remove', 'focus', 'panels'],
+  properties: {
+    say: str,
+    remove: { type: 'array', items: str },
+    focus: { anyOf: [str, { type: 'null' }] },
+    panels: { type: 'array', items: {
+      type: 'object', additionalProperties: false, required: ['id', 'title', 'size', 'html'],
+      properties: { id: str, title: str, size: { type: 'string', enum: ['s', 'm', 'l'] }, html: str },
+    } },
+  },
+};
+
+/* Panels that are already complete in a half-streamed reply, so they appear one by one. */
+function finishedPanels(json) {
+  const head = /"panels"\s*:\s*\[/.exec(json), out = [];
+  if (!head) return out;
+  let depth = 0, start = 0, inStr = false;
+  for (let i = head.index + head[0].length; i < json.length; i++) {
+    const c = json[i];
+    if (inStr) { if (c === '\\') i++; else if (c === '"') inStr = false; }
+    else if (c === '"') inStr = true;
+    else if (c === '{') { if (!depth++) start = i; }
+    else if (c === '}') { if (!--depth) out.push(JSON.parse(json.slice(start, i + 1))); }
+    else if (c === ']' && !depth) break;
+  }
+  return out;
+}
+
+let history = [], queue = [], running = null, carry = '', client = null, clientKey = '';
+
+function boardNote() {
+  const pointing = hovered ?? (pointedAt && Date.now() - pointedAt.t < 6000 && els.has(pointedAt.id) ? pointedAt.id : null);
+  return '<board>' + JSON.stringify({ panels: panels.map(({ id, title, size }) => ({ id, title, size })), enlarged: focused, pointing_at: pointing }) + '</board>';
+}
+
+function submit(text) {
+  if (!cfg.key) { toast('Add a Claude API key in Settings to talk to the board.'); return; }
+  heard(text);
+  queue.push(text);          // talking over a reply in progress just lines up the next turn
+  if (!running) run();
+}
+
+async function run() {
+  const text = [carry, ...queue].filter(Boolean).join(' '); queue = []; carry = '';
+  const before = panels.map(p => ({ ...p })), wasFocused = focused;
+  const user = { role: 'user', content: [{ type: 'text', text: boardNote() }, { type: 'text', text }] };
+  const ctl = running = new AbortController();
+  showState();
+  let spoken = false, shown = 0;
+  try {
+    if (!client || clientKey !== cfg.key) {
+      const { default: Anthropic } = await import('./anthropic-sdk.js');
+      client = new Anthropic({ apiKey: cfg.key, dangerouslyAllowBrowser: true }); clientKey = cfg.key;   // the user's own key, on their own machine
+    }
+    const haiku = cfg.model.includes('haiku');       // no server-side refusal fallback there
+    const stream = client.beta.messages.stream({
+      model: cfg.model, max_tokens: 32000, system: SYSTEM,
+      cache_control: { type: 'ephemeral' },
+      output_config: { effort: 'low', format: { type: 'json_schema', schema: SCHEMA } },
+      ...(haiku ? {} : { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' }),
+      messages: [...history, user],
+    }, { signal: ctl.signal });
+    stream.on('text', (_, soFar) => {
+      if (ctl.signal.aborted) return;
+      const m = !spoken && /"say"\s*:\s*("(?:[^"\\]|\\.)*")/.exec(soFar);
+      if (m) { spoken = true; speak(JSON.parse(m[1])); }
+      const done = finishedPanels(soFar);
+      while (shown < done.length) putPanel(done[shown++]);
+    });
+    const msg = await stream.finalMessage();
+    if (ctl.signal.aborted) throw new DOMException('Stopped', 'AbortError');
+    if (msg.stop_reason !== 'end_turn') throw new Error({
+      refusal: 'Claude declined that request.', max_tokens: 'The reply was too long and got cut off.',
+      schema_enforcement_failed: 'The reply came back malformed. Please say it again.',
+    }[msg.stop_reason] || 'Reply ended early: ' + msg.stop_reason);
+    const reply = JSON.parse(msg.content.findLast(b => b.type === 'text').text);
+    if (!spoken) speak(reply.say);
+    reply.panels.slice(shown).forEach(putPanel);
+    reply.remove.forEach(dropPanel);
+    if (reply.focus !== null) { focused = reply.focus || null; layout(); }
+    history.push(user, { role: 'assistant', content: msg.content });
+  } catch (e) {
+    if (ctl.discard) return;                          // "New board" already cleaned up
+    if (ctl.signal.aborted) carry = text;             // interrupted: keep what was said as context for the next turn
+    else { restore(before); focused = wasFocused; layout(); hush(); toast(e.message); }
+  } finally {
+    if (running === ctl) { running = null; showState(); if (queue.length) run(); }
+  }
+}
+
+function stopEverything() {
+  hush(); buffer = ''; queue = []; clearTimeout(endTimer);
+  running?.abort();
+}
+
+function showState() {
+  const s = $('state');
+  s.textContent = running ? 'Working…' : voices ? 'Speaking' : listening ? 'Listening' : 'Idle';
+  s.className = running ? 'busy' : listening ? 'on' : '';
+}
+
+/* ---------- Controls ---------- */
+
+$('typed').onkeydown = e => {
+  const t = e.target.value.trim();
+  if (e.key === 'Enter' && !e.isComposing && t) { e.target.value = ''; if (!quick(t)) submit(t); }
+};
+$('full').onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+$('reset').onclick = () => {
+  if (running) running.discard = true;
+  stopEverything(); running = null; history = []; carry = ''; restore([]); heard(''); showState();
+};
+$('cfg').onclick = () => { for (const k of ['key', 'model', 'lang', 'pause']) $(k).value = cfg[k]; $('settings').returnValue = ''; $('settings').showModal(); };
+$('settings').onclose = () => {
+  if ($('settings').returnValue !== 'save') return;
+  for (const k of ['key', 'model', 'lang', 'pause']) { cfg[k] = $(k).value.trim(); localStorage.setItem('centaur-' + k, cfg[k]); }
+  cfg.pause = +cfg.pause;
+  if (listening) { setListening(false); setListening(true); }
+};
+$('settings').querySelector('form').onkeydown = e => {     // Enter should save, not hit Cancel
+  if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); $('save').click(); }
+};
+
+/* ---------- Sample board ---------- */
+
+[
+  { id: 'gestures', title: 'Gestures', size: 'm', html: `<table>
+    <tr><td><b>Move your hand</b></td><td>Point at a panel</td></tr>
+    <tr><td><b>Pinch briefly</b></td><td>Enlarge it, or shrink it back</td></tr>
+    <tr><td><b>Pinch, hold and move</b></td><td>Grab the page and scroll it</td></tr>
+    <tr><td><b>Flick an open hand sideways</b></td><td>Next or previous panel</td></tr>
+    <tr><td><b>Hold an open hand still</b></td><td>Stop talking or working</td></tr></table>
+    <p style="color:#8b94a7">Rest your elbow on something. Small movements are enough.</p>` },
+  { id: 'voice', title: 'Voice', size: 'm', html: `<p>Press <b>Listen</b> once and keep talking. A pause ends each thought; talk over the reply to interrupt it.</p>
+    <p style="color:#5ad1b8">“Compare three ways to heat an old house, with rough costs.”</p>
+    <p style="color:#5ad1b8">“Make this one a chart.” <span style="color:#8b94a7">(while pointing)</span></p>
+    <p style="color:#5ad1b8">“Drop that and show me a five-year total.”</p>` },
+  { id: 'scroll', title: 'Try scrolling this one', size: 's', html: '<table><tr><th>Year</th><th class="n">1,000 at 5%</th></tr>' +
+    Array.from({ length: 41 }, (_, i) => `<tr><td>${i}</td><td class="n">${Math.round(1000 * 1.05 ** i).toLocaleString('en')}</td></tr>`).join('') + '</table>' },
+].forEach(putPanel);
+
+if ('serviceWorker' in navigator) {
+  addEventListener('load', async () => {
+    const t0 = Date.now();
+    const hadController = !!navigator.serviceWorker.controller;
+    let applied = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController || applied) return;   // first install: nothing stale to replace
+      applied = true;
+      if (Date.now() - t0 < 10000 || document.visibilityState === 'hidden') location.reload();
+      else document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') location.reload();
+      }, { once: true });
+    });
+    try {
+      const reg = await navigator.serviceWorker.register('sw.js');
+      reg.update().catch(() => {});
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') reg.update().catch(() => {});
+      });
+    } catch {}
+  });
+}
+</script>
+</body>
+</html>
