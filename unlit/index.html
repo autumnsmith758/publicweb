@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Unlit</title>
+<meta name="claude:search" content="Unlit is a small grid puzzle game. You carry a lantern: aliens in its light stand still, aliens in the dark copy each step you take. Guide every alien onto a ring. Deep blue board with big-eyed little aliens; swipe, tap or use arrow keys. A relative of Sokoban without pushing.">
+<meta name="description" content="A tiny puzzle game: aliens in your light stand still, aliens in the dark copy your every step.">
+<meta name="theme-color" content="#12233f">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #12233f; --floor: #1e3659; --wall: #557099; --lit: #c3e3fb; --ink: #eaf4ff; --dim: #9db6d6;
+    --stone: #8098e0; --ring: #ff7d6b; --glass: #7fe0e6; --smoke: #6a83a8;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; }
+  body {
+    background: var(--bg); color: var(--ink); font: 16px/1.45 'Avenir Next', 'Nunito', 'Segoe UI', system-ui, sans-serif;
+    display: flex; flex-direction: column; align-items: center; gap: 12px; overflow: hidden;
+    padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+    -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent;
+  }
+  header, footer { width: 100%; max-width: 520px; display: flex; align-items: center; justify-content: space-between; }
+  h1 { font-size: 1.7rem; font-weight: 600; line-height: 1.1; }
+  button {
+    font: inherit; color: var(--ink); background: none; border: 0; border-radius: 12px; min-width: 44px; min-height: 44px;
+    padding: 0 12px; cursor: pointer; touch-action: manipulation;
+  }
+  button:hover:not(:disabled) { background: var(--floor); }
+  button:focus-visible { outline: 2px solid var(--lit); outline-offset: 2px; }
+  button:disabled { opacity: .35; cursor: default; }
+  #next { background: var(--lit); color: #12233f; font-weight: 600; }
+  #next:hover { background: #e0f2ff; }
+  #nav { display: flex; align-items: center; }
+  #count { min-width: 4.2em; text-align: center; font-variant-numeric: tabular-nums; }
+  #count.done { color: var(--ring); }
+  #say { min-height: 2.9em; max-width: 34em; text-align: center; color: var(--dim); display: grid; place-items: center; }
+  #stage { flex: 1; min-height: 0; width: 100%; max-width: 640px; touch-action: none; cursor: pointer; }
+  svg { display: block; width: 100%; height: 100%; }
+  .floor { fill: var(--floor); }
+  .wall { fill: var(--wall); stroke: #3b547c; stroke-width: 6; }
+  .glass { fill: var(--glass); fill-opacity: .22; stroke: var(--glass); stroke-width: 3; }
+  .shine { stroke: var(--glass); stroke-width: 4; stroke-linecap: round; opacity: .7; }
+  .glow { fill: var(--lit); opacity: 0; transition: opacity .16s; }
+  .glow.on { opacity: .92; }
+  .glass + .glow.on { opacity: .3; }
+  .ring { fill: none; stroke: var(--ring); stroke-width: 6; }
+  .smoke { fill: var(--smoke); opacity: .82; pointer-events: none; transition: opacity .16s; }
+  .smoke.thin { opacity: .4; }
+  .piece { transition: transform .15s ease-out; }
+  .feelers { fill: none; stroke: var(--stone); stroke-width: 4; stroke-linecap: round; transition: stroke .16s; }
+  .body { fill: var(--stone); transition: fill .16s; }
+  .stone.lit .body { fill: #5a72bd; }
+  .stone.home .body { fill: var(--ring); }
+  .stone.lit .feelers { stroke: #5a72bd; }
+  .stone.home .feelers { stroke: var(--ring); }
+  .awake { fill: #0b1526; }
+  .mouth { stroke: #12233f; stroke-width: 3; stroke-linecap: round; }
+  .awake, .asleep { transition: opacity .12s; }
+  .asleep { opacity: 0; fill: none; stroke: #12233f; stroke-width: 4; stroke-linecap: round; }
+  .stone.lit .awake { opacity: 0; }
+  .stone.lit .asleep { opacity: 1; }
+  .bump { animation: bump .16s; }
+  @keyframes bump { 50% { translate: var(--bx) var(--by); } }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Unlit</h1>
+  <div id="nav">
+    <button id="prev" aria-label="Previous level">←</button>
+    <span id="count"></span>
+    <button id="skip" aria-label="Next level">→</button>
+  </div>
+</header>
+<p id="say" role="status"></p>
+<div id="stage"><svg id="svg" role="img" aria-label="Puzzle board"></svg></div>
+<footer>
+  <div><button id="undo">Undo</button><button id="reset">Restart</button><button id="hint">Hint</button></div>
+  <button id="next" hidden>Next</button>
+  <span id="moves"></span>
+</footer>
+<script id="engine">
+/* Rules. A "stone" in the code is an alien on screen.
+   Tiles: '.' floor, '#' wall, '=' glass (solid, light passes), '~' smoke (walkable, light doesn't enter).
+   Level text adds '@' you, 'o' stone, 'x' ring, '*' stone on ring, '+' you on ring. The board edge is a wall. */
+function parse(rows) {
+  const w = rows[0].length, h = rows.length, tiles = [], stones = [], goals = [];
+  let you = 0;
+  rows.join('').split('').forEach((c, i) => {
+    tiles.push('@ox*+'.includes(c) ? '.' : c);
+    if (c === '@' || c === '+') you = i;
+    if (c === 'o' || c === '*') stones.push(i);
+    if (c === 'x' || c === '*' || c === '+') goals.push(i);
+  });
+  // next[d][i]: neighbour index, or -1 off the board. Directions: right, down, left, up.
+  const next = [[1, 0], [0, 1], [-1, 0], [0, -1]].map(([dx, dy]) => tiles.map((_, i) => {
+    const x = i % w + dx, y = (i / w | 0) + dy;
+    return x < 0 || y < 0 || x >= w || y >= h ? -1 : y * w + x;
+  }));
+  return { w, h, tiles, goals, next, start: { you, stones } };
+}
+const solid = (L, i) => i < 0 || L.tiles[i] === '#' || L.tiles[i] === '=';
+
+/* Cells the lantern reaches: straight out in four directions, stopping on the first stone. */
+function light(L, s) {
+  const lit = new Set([s.you]);
+  for (let d = 0; d < 4; d++) {
+    for (let i = L.next[d][s.you]; i >= 0 && L.tiles[i] !== '#' && L.tiles[i] !== '~'; i = L.next[d][i]) {
+      lit.add(i);
+      if (s.stones.includes(i)) break;
+    }
+  }
+  return lit;
+}
+
+/* One step. Returns the new state, or null if you are blocked (then nothing moves). */
+function step(L, s, d) {
+  const lit = light(L, s), next = L.next[d], to = next[s.you];
+  if (solid(L, to)) return null;
+  const at = new Map(s.stones.map((c, k) => [c, k])), memo = new Map();
+  const dest = c => {            // where the stone on cell c ends up; a dark row shuffles along together
+    if (memo.has(c)) return memo.get(c);
+    const n = next[c];
+    const stay = lit.has(c) || solid(L, n) || (at.has(n) && dest(n) === n);
+    memo.set(c, stay ? c : n);
+    return memo.get(c);
+  };
+  const stones = s.stones.map(dest);
+  return stones.includes(to) ? null : { you: to, stones };
+}
+const solved = (L, s) => L.goals.every(g => s.stones.includes(g));
+
+/* Shortest solution as a list of directions, or null if there is none. */
+function solve(L, from, cap = 400000) {
+  const key = s => s.you + ',' + [...s.stones].sort((a, b) => a - b);
+  const seen = new Set([key(from)]);
+  const queue = [{ s: from, d: -1, prev: null }];
+  for (let q = 0; q < queue.length && q < cap; q++) {
+    const n = queue[q];
+    if (solved(L, n.s)) {
+      const path = [];
+      for (let m = n; m.prev; m = m.prev) path.unshift(m.d);
+      return path;
+    }
+    for (let d = 0; d < 4; d++) {
+      const s = step(L, n.s, d);
+      if (!s) continue;
+      const k = key(s);
+      if (!seen.has(k)) { seen.add(k); queue.push({ s, d, prev: n }); }
+    }
+  }
+  return null;
+}
+
+/* [board, caption, fewest possible moves (checked with solve)] */
+const LEVELS = [
+  ["@..../.o..x","Aliens in the dark copy your every step. Lead this one to the ring.",3],
+  ["...o/x.../...#/..@.","Aliens in your light stand still.",7],
+  ["..#./o.../...#/.x@.","",11],
+  ["...o./x.#.x/.#o../....@","Two aliens, two rings. Either alien can take either ring.",11],
+  ["...o/..../.x.=/#..@","Glass stops you and the aliens, but not your light.",9],
+  ["o@.x./..#../...../o#x../.#...","",16],
+  ["=..../..o../x.=../@.#xo/#....","",16],
+  ["..../x..~/.#.o/...@","Light can't get into smoke. An alien in there is always in the dark, even right beside you.",8],
+  ["o~.../...../@..#o/.~x.x","",10],
+  [".x.@o/#.x../...~./...o~","",13],
+  ["...o./~..../.x..#/.o@#x/...~.","",18],
+  ["....o/x.#.~/...#x/~...@/..o..","",18],
+  ["x.=../..#o./.=.../.@.x#/.o=..","",23],
+  ["o..../...o~/@..#./...~~/x#x..","",24],
+  ["..x../=#o#./..o~./..@.x/.o.x.","Three aliens.",23],
+  ["o@..~/.o.../=.x~./..#.x/...#.","Last one.",26]
+];
+</script>
+<script>
+const $ = id => document.getElementById(id);
+const KEY = 'unlit-v1', C = 100;
+const boards = LEVELS.map(([rows, say, best]) => ({ rows, say, best, L: parse(rows.split('/')) }));
+let save = { done: {}, at: 0 };          // done: level text -> fewest moves, so reordering levels keeps progress
+try { save = { ...save, ...JSON.parse(localStorage.getItem(KEY)) }; } catch {}
+let n = Math.min(Math.max(save.at | 0, 0), boards.length - 1), B, past, now, won;
+
+function store() { try { localStorage.setItem(KEY, JSON.stringify(save)); } catch {} }
+const xy = (L, i) => [i % L.w * C, (i / L.w | 0) * C];
+
+function open(i) {
+  n = i; B = boards[n]; past = []; now = B.L.start; won = false;
+  save.at = n; store();
+  const { L } = B;
+  const cell = (i, cls, inset = 3, r = 14) => { const [x, y] = xy(L, i); return `<rect class="${cls}" x="${x + inset}" y="${y + inset}" width="${C - 2 * inset}" height="${C - 2 * inset}" rx="${r}"/>`; };
+  let s = '';
+  L.tiles.forEach((t, i) => {
+    const [x, y] = xy(L, i);
+    if (t === '=') s += cell(i, 'glass', 6) + cell(i, 'glow') + `<path class="shine" d="M${x + 24} ${y + 46}L${x + 46} ${y + 24}M${x + 28} ${y + 72}L${x + 72} ${y + 28}"/>`;
+    else s += (t === '#' ? cell(i, 'wall', 7) : cell(i, 'floor')) + cell(i, 'glow');
+  });
+  L.goals.forEach(i => { const [x, y] = xy(L, i); s += `<circle class="ring" cx="${x + 50}" cy="${y + 50}" r="39"/>`; });
+  s += L.start.stones.map(() => `<g class="piece stone">
+    <path class="feelers" d="M39 28Q36 17 28 14M61 28Q64 17 72 14"/><circle class="body" cx="27" cy="14" r="5.5"/><circle class="body" cx="73" cy="14" r="5.5"/>
+    <path class="body" d="M50 22C72 22 83 35 81 50C79 66 62 85 50 85C38 85 21 66 19 50C17 35 28 22 50 22Z"/>
+    <g class="awake"><ellipse cx="36" cy="51" rx="8.5" ry="13" transform="rotate(-32 36 51)"/><ellipse cx="64" cy="51" rx="8.5" ry="13" transform="rotate(32 64 51)"/>
+      <circle cx="34" cy="45" r="3" fill="#fff"/><circle cx="60" cy="45" r="3" fill="#fff"/></g>
+    <path class="asleep" d="M27 47Q33 58 44 58M73 47Q67 58 56 58"/><path class="mouth" d="M46 73H54"/></g>`).join('');
+  s += `<g class="piece" id="you"><g id="lamp"><path d="M36 30Q50 6 64 30" fill="none" stroke="#1f4788" stroke-width="5"/><rect x="31" y="28" width="38" height="9" rx="4" fill="#1f4788"/>
+    <rect x="34" y="37" width="32" height="36" fill="#fff6d8"/><path d="M50 42C60 54 58 68 50 68C42 68 40 54 50 42Z" fill="#ff7d6b"/><path d="M34 37V73M66 37V73" stroke="#1f4788" stroke-width="4"/><rect x="28" y="72" width="44" height="10" rx="4" fill="#1f4788"/></g></g>`;
+  L.tiles.forEach((t, i) => {
+    if (t !== '~') return;
+    const [x, y] = xy(L, i);
+    s += `<path class="smoke" data-at="${i}" transform="translate(${x} ${y})" d="M22 84C4 82 4 60 16 54C6 38 22 20 38 26C46 8 72 10 74 28C92 28 98 48 86 58C98 70 88 86 72 84Z"/>`;
+  });
+  $('svg').setAttribute('viewBox', `-4 -4 ${L.w * C + 8} ${L.h * C + 8}`);
+  $('svg').innerHTML = s;
+  draw();
+}
+
+function draw() {
+  const { L } = B, lit = light(L, now), svg = $('svg');
+  svg.querySelectorAll('.glow').forEach((g, i) => g.classList.toggle('on', lit.has(i) && L.tiles[i] !== '#' && (L.tiles[i] !== '~' || i === now.you)));
+  svg.querySelectorAll('.stone').forEach((g, k) => {
+    const c = now.stones[k], [x, y] = xy(L, c);
+    g.style.transform = `translate(${x}px, ${y}px)`;
+    g.classList.toggle('lit', lit.has(c));
+    g.classList.toggle('home', L.goals.includes(c));
+  });
+  svg.querySelectorAll('.smoke').forEach(g => g.classList.toggle('thin', +g.dataset.at === now.you));
+  const [x, y] = xy(L, now.you);
+  $('you').style.transform = `translate(${x}px, ${y}px)`;
+  const best = save.done[B.rows], last = n === boards.length - 1;
+  $('count').textContent = `${n + 1} of ${boards.length}`;
+  $('count').className = best ? 'done' : '';
+  $('prev').disabled = n === 0; $('skip').disabled = last;
+  $('undo').disabled = $('reset').disabled = !past.length;
+  $('hint').disabled = won;
+  $('next').hidden = !won || last;
+  $('moves').hidden = won && !last;
+  $('moves').textContent = past.length ? `${past.length} move${past.length > 1 ? 's' : ''}` : '';
+  $('say').textContent = !won ? B.say
+    : (past.length <= B.best ? `Solved in ${past.length}, the fewest possible.` : `Solved in ${past.length}. It can be done in ${B.best}.`)
+      + (last ? (boards.every(b => save.done[b.rows]) ? ' That was every level. Thank you for playing.' : ' That was the last level.') : '');
+}
+
+const VEC = [[1, 0], [0, 1], [-1, 0], [0, -1]];
+function move(d) {
+  if (won) return;
+  const s = step(B.L, now, d);
+  if (!s) {
+    const lamp = $('lamp');
+    lamp.style.setProperty('--bx', VEC[d][0] * 9 + 'px'); lamp.style.setProperty('--by', VEC[d][1] * 9 + 'px');
+    lamp.classList.remove('bump'); lamp.getBoundingClientRect(); lamp.classList.add('bump');
+    return;
+  }
+  past.push(now); now = s;
+  if (solved(B.L, now)) {
+    won = true;
+    save.done[B.rows] = Math.min(save.done[B.rows] || Infinity, past.length);
+    store();
+  }
+  draw();
+}
+function undo() { if (past.length) { now = past.pop(); won = false; draw(); } }
+function hint() {
+  if (won) return;
+  const path = solve(B.L, now);
+  if (!path) { $('say').textContent = "There's no way to finish from here. Undo a few steps, or restart."; return; }
+  move(path[0]);
+  if (!won) $('say').textContent = `Moved ${['right', 'down', 'left', 'up'][path[0]]}. ${path.length - 1} to go.`;
+}
+
+$('prev').onclick = () => open(n - 1);
+$('skip').onclick = $('next').onclick = () => open(n + 1);
+$('undo').onclick = undo;
+$('reset').onclick = () => open(n);
+$('hint').onclick = hint;
+
+const KEYS = { ArrowRight: 0, d: 0, ArrowDown: 1, s: 1, ArrowLeft: 2, a: 2, ArrowUp: 3, w: 3 };
+addEventListener('keydown', e => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  if (k in KEYS) { e.preventDefault(); move(KEYS[k]); }
+  else if (k === 'z') undo();
+  else if (k === 'r') open(n);
+  else if (k === 'Enter' && won && n < boards.length - 1 && e.target.tagName !== 'BUTTON') open(n + 1);
+});
+
+/* Swipe anywhere on the board, or tap on the side of the lantern you want to go. */
+const toward = (dx, dy) => Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 0 : 2) : (dy > 0 ? 1 : 3);
+let down = null;
+$('stage').addEventListener('pointerdown', e => { if (e.isPrimary) { down = [e.clientX, e.clientY]; $('stage').setPointerCapture(e.pointerId); } });
+$('stage').addEventListener('pointermove', e => {
+  if (!down || !e.isPrimary) return;
+  const dx = e.clientX - down[0], dy = e.clientY - down[1];
+  if (Math.hypot(dx, dy) > 26) { down = null; move(toward(dx, dy)); }
+});
+$('stage').addEventListener('pointerup', e => {
+  if (!down || !e.isPrimary) return;
+  down = null;
+  const r = $('lamp').getBoundingClientRect(), dx = e.clientX - (r.x + r.width / 2), dy = e.clientY - (r.y + r.height / 2);
+  if (Math.hypot(dx, dy) > r.height / 2) move(toward(dx, dy));
+});
+$('stage').addEventListener('pointercancel', () => { down = null; });
+
+open(n);
+
+/* See ../CLAUDE.md: a new worker does not refresh the page by itself. */
+addEventListener('load', async () => {
+  try {
+    const sw = navigator.serviceWorker;
+    if (!sw) return;
+    const t0 = Date.now(), hadController = !!sw.controller;
+    let applied = false;
+    sw.addEventListener('controllerchange', () => {
+      if (!hadController || applied) return;
+      applied = true;
+      if (Date.now() - t0 < 10000 || document.visibilityState === 'hidden') location.reload();
+      else document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') location.reload();
+      }, { once: true });
+    });
+    const reg = await sw.register('sw.js');
+    reg.update().catch(() => {});
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') reg.update().catch(() => {});
+    });
+  } catch {}
+});
+</script>
+</body>
+</html>
