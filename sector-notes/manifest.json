@@ -1,0 +1,16 @@
+{
+  "name": "@Sector Notes",
+  "short_name": "@Sector Notes",
+  "description": "Touch-friendly note sheet for playing The Search for Planet X. Unofficial; only records what you mark.",
+  "id": "/publicweb/sector-notes/",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#12201f",
+  "theme_color": "#12201f",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}
