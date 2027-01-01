@@ -26,6 +26,10 @@ body { font:16px/1.4 system-ui,sans-serif; background:var(--bg); color:var(--tex
   padding:0 max(8px,env(safe-area-inset-right)) calc(100px + env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left)); }
 button,input,select,textarea { font:inherit; color:inherit; background:var(--cell); border:1px solid var(--line); border-radius:10px; min-height:46px; padding:8px 12px; min-width:0; }
 button { cursor:pointer; touch-action:manipulation; -webkit-tap-highlight-color:transparent; }
+button { transition:transform .18s cubic-bezier(.2,.8,.3,1), filter .18s; }
+button:active:not(:disabled) { transform:scale(.95); filter:brightness(.88); transition-duration:.04s; }
+#add.added { background:var(--ring); border-color:var(--ring); color:var(--bg); }
+@media (prefers-reduced-motion:reduce) { button { transition:none; } button:active:not(:disabled) { transform:none; } }
 :focus-visible { outline:3px solid var(--ring); outline-offset:1px; }
 [aria-pressed=true],[aria-selected=true],.primary { background:var(--on); color:var(--onText); border-color:var(--on); font-weight:650; }
 svg { display:block; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
@@ -59,8 +63,8 @@ h2 { font-size:1.1rem; margin:10px 2px; }
 .big .cell .name { display:block; font-size:.8rem; }
 
 #tools { position:fixed; z-index:6; left:0; right:0; bottom:0; background:var(--panel); border-top:1px solid var(--line); padding:8px 8px calc(8px + env(safe-area-inset-bottom)); }
-#tools div { max-width:544px; margin:auto; display:grid; grid-template-columns:repeat(4,1fr); gap:6px; }
-#tools button { height:62px; padding:4px; display:grid; place-items:center; align-content:center; gap:2px; font-size:.85rem; }
+#tools div { max-width:544px; margin:auto; display:grid; grid-template-columns:repeat(5,1fr); gap:6px; }
+#tools button { height:62px; padding:4px 0; white-space:nowrap; display:grid; place-items:center; align-content:center; gap:2px; font-size:.8rem; }
 #tools svg { width:26px; height:26px; }
 #tools button:disabled { opacity:.4; cursor:default; }
 
@@ -75,6 +79,8 @@ label input,label select,label textarea { display:block; width:100%; margin-top:
 textarea { resize:vertical; line-height:1.4; }
 .wide { width:100%; }
 .entry { display:flex; gap:8px; align-items:center; padding:8px 0; border-top:1px solid var(--line); }
+.entries { margin:0 -6px; }
+.entries .entry { padding:8px 6px; border-radius:8px; }
 .entry p { flex:1; min-width:0; overflow-wrap:anywhere; }
 .topic { display:grid; grid-template-columns:40px 1fr; gap:8px; margin-bottom:8px; }
 .topic b { font-size:1.2rem; text-align:center; padding-top:10px; }
@@ -124,6 +130,7 @@ const ICON = {
   x: '<path d="m5 5 14 14M19 5 5 19"/>',
   o: '<circle cx="12" cy="12" r="10.500"/>',
   erase: '<path d="m8 20-5-5L14 4l7 7-9 9zM9 9l7 7M12 20h9"/>',
+  redo: '<path d="m16 5 5 5-5 5M21 10H10a6 6 0 0 0 0 12h3" transform="translate(0 -2)"/>',
   undo: '<path d="M8 5 3 10l5 5M3 10h11a6 6 0 0 1 0 12h-3" transform="translate(0 -2)"/>',
 };
 const OBJ = [['comet','Comet'],['asteroid','Asteroid'],['dwarf','Dwarf'],['gas','Gas'],['empty','Empty'],['px','Planet X']];
@@ -136,23 +143,29 @@ const KEY = 'sector-notes';
 const blank = () => ({ marks:{}, log:[], research:{}, score:{} });
 const S = { mode:'std', big:false, first:1, players:['Me','P2','P3','P4'], std:blank(), exp:blank() };
 try { Object.assign(S, JSON.parse(localStorage.getItem(KEY)) || {}); } catch {}
-let tab = 'sheet', tool = 'x', undo = [];
+let tab = 'sheet', tool = 'x', undo = [], redo = [];
+let editAt = null;   // index of the log entry being edited, if any
 let draft = { who:0, act:'Survey', obj:'asteroid', from:1, to:1, topic:'A', result:'' };
 const M = () => MODES[S.mode], G = () => S[S.mode];
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch {} };
 
 // Snapshot only the part being changed, so undoing a mark never reverts typed notes.
+const snap = (mode, part) => ({ mode, part, old:JSON.stringify(part ? S[mode][part] : S[mode]) });
 function change(part, fn) {
-  undo.push({ mode:S.mode, part, old:JSON.stringify(part ? G()[part] : G()) });
+  undo.push(snap(S.mode, part)); redo = [];
   if (undo.length > 200) undo.shift();
   fn(); save();
 }
-function doUndo() {
-  const u = undo.pop(); if (!u) return;
+function step(from, to) {
+  const u = from.pop(); if (!u) return;
+  to.push(snap(u.mode, u.part));
   const old = JSON.parse(u.old);
   if (u.part) S[u.mode][u.part] = old; else S[u.mode] = old;
-  save(); render();
+  S.mode = u.mode;   // show the sheet that just changed
+  stopEdit(); save(); render();
 }
+const doUndo = () => step(undo, redo), doRedo = () => step(redo, undo);
+function stopEdit() { if (editAt !== null) { editAt = null; draft.result = ''; } }
 
 function el(tag, props = {}, ...kids) {
   const e = document.createElement(tag);
@@ -215,7 +228,8 @@ function renderSheet() {
 function renderTools() {
   const t = (id, label) => el('button', { type:'button', 'aria-pressed':String(tool === id), onclick:() => { tool = id; renderTools(); } }, svg(id), label);
   $('tools').firstElementChild.replaceChildren(t('x', 'Cross out'), t('o', 'Circle'), t('erase', 'Eraser'),
-    el('button', { type:'button', onclick:doUndo, disabled:!undo.length }, svg('undo'), 'Undo'));
+    el('button', { type:'button', onclick:doUndo, disabled:!undo.length }, svg('undo'), 'Undo'),
+    el('button', { type:'button', onclick:doRedo, disabled:!redo.length }, svg('redo'), 'Redo'));
 }
 
 function describe(e) {
@@ -223,6 +237,36 @@ function describe(e) {
   if (e.act === 'Target') return `Target sector ${e.from}`;
   if (e.act === 'Research') return `Research ${e.topic}`;
   return 'Locate Planet X';
+}
+const calm = matchMedia('(prefers-reduced-motion:reduce)');
+/* A new row opens up at the top and glows briefly; the button confirms in step with it. */
+function celebrate(row, isNew) {
+  const css = getComputedStyle(document.documentElement), glow = css.getPropertyValue('--ringbg').trim(), ring = css.getPropertyValue('--ring').trim();
+  if (isNew && !calm.matches) {
+    const { paddingTop, paddingBottom } = getComputedStyle(row);
+    row.style.overflow = 'hidden';
+    row.animate([
+      { height:0, paddingTop:0, paddingBottom:0, opacity:0 },
+      { height:row.offsetHeight + 'px', paddingTop, paddingBottom, opacity:1 },
+    ], { duration:420, easing:'cubic-bezier(.2,.8,.2,1)' }).onfinish = () => { row.style.overflow = ''; };
+  }
+  row.animate([
+    { backgroundColor:glow, boxShadow:`inset 0 0 0 2px ${ring}` },
+    { backgroundColor:glow, boxShadow:`inset 0 0 0 2px ${ring}`, offset:.35 },
+    { backgroundColor:'transparent', boxShadow:'inset 0 0 0 2px transparent' },
+  ], { duration:2000, easing:'ease-out' });
+  const add = $('add'), label = add.textContent;
+  add.textContent = add.dataset.done; add.classList.add('added');
+  if (!calm.matches) add.animate([{ transform:'scale(.95)' }, { transform:'scale(1.025)' }, { transform:'none' }], { duration:380, easing:'ease-out' });
+  setTimeout(() => { add.textContent = label; add.classList.remove('added'); }, 1300);
+}
+function submitEntry() {
+  const d = draft, at = editAt ?? G().log.length, edited = editAt !== null;
+  change('log', () => { G().log[at] = { ...d, result:d.who === 0 ? d.result.trim() : '' }; });
+  d.result = ''; editAt = null;
+  renderLog(); renderTools();
+  $('add').dataset.done = edited ? '✓ Saved' : '✓ Added';
+  celebrate($('log').querySelector(`[data-i="${at}"]`), !edited);
 }
 function renderLog() {
   const d = draft, sectors = Array.from({ length:M().n }, (_, i) => [i + 1, i + 1]);
@@ -245,19 +289,17 @@ function renderLog() {
       el('div', { class:'fields' }, ...fields),
       // Other players' results are private, so only your own rows have one.
       ...(d.who === 0 ? [el('div', { class:'fields' }, el('label', {}, 'Result (optional)', res))] : []),
-      btn('Add to log', () => {
-        change('log', () => G().log.push({ ...d, result:d.who === 0 ? d.result.trim() : '' }));
-        d.result = ''; renderLog(); renderTools();
-      }, { class:'wide primary' })),
-    ...(G().log.length ? G().log.map((e, i) => el('div', { class:'entry' },
+      btn(editAt === null ? 'Add to log' : `Save entry ${editAt + 1}`, submitEntry, { class:'wide primary', id:'add' }),
+      ...(editAt === null ? [] : [btn('Cancel', () => { stopEdit(); renderLog(); }, { class:'wide', style:'margin-top:8px' })])),
+    el('div', { class:'fields' },
+      ...(undo.at(-1)?.part === 'log' ? [btn('Undo log change', doUndo, { class:'wide' })] : []),
+      ...(redo.at(-1)?.part === 'log' ? [btn('Redo log change', doRedo, { class:'wide' })] : [])),
+    G().log.length ? el('div', { class:'entries' }, ...G().log.map((e, i) => el('div', { class:'entry', 'data-i':i },
       el('span', { class:'dim' }, String(i + 1)),
       el('p', {}, el('b', {}, S.players[e.who]), ` · ${describe(e)}`, ...(e.result ? [el('br'), `→ ${e.result}`] : [])),
-      btn('Edit', () => {
-        draft = { ...e }; change('log', () => G().log.splice(i, 1)); renderLog(); renderTools(); scrollTo(0, 0);
-      }),
-      btn('✕', () => { change('log', () => G().log.splice(i, 1)); renderLog(); renderTools(); }, { 'aria-label':`Delete entry ${i + 1}` })))
-      : [el('p', { class:'dim' }, 'Nothing logged yet.')]),
-    ...(undo.at(-1)?.part === 'log' ? [btn('Undo last log change', doUndo, { class:'wide' })] : []));
+      btn('Edit', () => { draft = { ...e }; editAt = i; renderLog(); scrollTo(0, 0); }),
+      btn('✕', () => { change('log', () => G().log.splice(i, 1)); stopEdit(); renderLog(); renderTools(); }, { 'aria-label':`Delete entry ${i + 1}` }))).reverse())
+      : el('p', { class:'dim' }, 'Nothing logged yet.'));
 }
 
 function renderResearch() {
@@ -276,12 +318,12 @@ function renderResearch() {
 
 function renderScore() {
   const rows = [['first','First to a correct theory',1],['asteroid','Asteroids',2],['comet','Comets',3],['gas','Gas clouds',4],['dwarf','Dwarf planets',M().dwarfPts],['px','Planet X',2]];
-  const g = G().score, step = (k, by) => () => { g[k] = Math.max(0, Math.min(k === 'px' ? 5 : 99, (g[k] || 0) + by)); save(); renderScore(); };
+  const g = G().score, bump = (k, by) => () => { g[k] = Math.max(0, Math.min(k === 'px' ? 5 : 99, (g[k] || 0) + by)); save(); renderScore(); };
   $('score').replaceChildren(el('h2', {}, 'My score'), el('div', { class:'card' },
     ...rows.map(([k, name, pts]) => el('div', { class:'score' },
       el('span', {}, name, el('div', { class:'dim' }, k === 'px' ? '2 to 10 points' : `× ${pts}`)),
-      btn('−', step(k, -1), { 'aria-label':`${name}: less` }), el('b', {}, k === 'px' ? '' : String(g[k] || 0)),
-      btn('+', step(k, 1), { 'aria-label':`${name}: more` }), el('span', {}, String((g[k] || 0) * pts)))),
+      btn('−', bump(k, -1), { 'aria-label':`${name}: less` }), el('b', {}, k === 'px' ? '' : String(g[k] || 0)),
+      btn('+', bump(k, 1), { 'aria-label':`${name}: more` }), el('span', {}, String((g[k] || 0) * pts)))),
     el('div', { class:'total' }, el('span', {}, 'Total'), el('span', {}, String(rows.reduce((t, [k, , p]) => t + (g[k] || 0) * p, 0))))));
 }
 
@@ -292,7 +334,7 @@ function renderMenu() {
   const ref = (o, title, text) => el('div', { class:'ref' }, svg(o), el('p', {}, el('b', {}, title), el('br'), text));
   $('menu').replaceChildren(
     el('h2', {}, 'Sheet'),
-    seg([['std','Standard · 12'],['exp','Expert · 18']], S.mode, v => { S.mode = v; }),
+    seg([['std','Standard · 12'],['exp','Expert · 18']], S.mode, v => { stopEdit(); S.mode = v; }),
     el('p', { class:'dim' }, 'Each mode keeps its own sheet.'),
     seg([[false,'Compact rows'],[true,'Big buttons']], S.big, v => { S.big = v; }),
     select('First sector in the list', Array.from({ length:m.n }, (_, i) => [i + 1, i + 1]), S.first <= m.n ? S.first : 1, v => { S.first = +v; save(); renderSheet(); }),
@@ -328,7 +370,7 @@ function render() { renderTabs(); renderSheet(); renderTools(); renderLog(); ren
 wide.addEventListener('change', renderTabs);
 $('menuBtn').onclick = () => { renderMenu(); $('menu').showModal(); };
 $('no').onclick = () => $('confirm').close();
-$('yes').onclick = () => { change(null, () => { S[S.mode] = blank(); }); draft.result = ''; $('confirm').close(); tab = 'sheet'; render(); scrollTo(0, 0); };
+$('yes').onclick = () => { change(null, () => { S[S.mode] = blank(); }); editAt = null; draft.result = ''; $('confirm').close(); tab = 'sheet'; render(); scrollTo(0, 0); };
 render();
 
 if ('serviceWorker' in navigator) {
